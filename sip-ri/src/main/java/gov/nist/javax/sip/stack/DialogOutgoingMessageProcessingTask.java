@@ -24,6 +24,7 @@ import java.text.ParseException;
 import javax.sip.DialogState;
 import javax.sip.InvalidArgumentException;
 import javax.sip.SipException;
+import javax.sip.TransactionState;
 import javax.sip.address.Hop;
 import javax.sip.message.Request;
 
@@ -229,8 +230,13 @@ public class DialogOutgoingMessageProcessingTask implements SIPTask {
                 logger.logFatalError(ex.getMessage());
             }
 
-            ((SIPClientTransaction) clientTransaction)
-                    .sendMessage(dialogRequest);
+            if (clientTransaction instanceof SIPClientTransactionImpl) {
+                //no need to terminate on Exception, the catch does it after the event
+                ((SIPClientTransactionImpl) clientTransaction).sendMessage(dialogRequest, false);
+            } else {
+                ((SIPClientTransaction) clientTransaction)
+                        .sendMessage(dialogRequest);
+            }
             /*
              * Note that if the BYE is rejected then the Dialog should bo back
              * to the ESTABLISHED state so we only set state after successful
@@ -265,12 +271,23 @@ public class DialogOutgoingMessageProcessingTask implements SIPTask {
         	IOExceptionEventExt ioError = new IOExceptionEventExt(dialogRequest, this, gov.nist.javax.sip.IOExceptionEventExt.Reason.MessageToLong, clientTransaction.getHost(), clientTransaction.getPort(), sipProvider.getListeningPoint(clientTransaction.getTransport()).getIPAddress(), sipDialog.firstTransactionPort, clientTransaction.getTransport());
 	        sipProvider.handleEvent(ioError, null);
         } catch (IOException e) {
-            sipDialog.raiseIOException(dialogRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.ConnectionError, clientTransaction.getHost(),
-                    clientTransaction.getPort(),
-                    sipProvider.getListeningPoint(
-                            clientTransaction.getTransport()).getIPAddress(),
-                    sipDialog.firstTransactionPort,
-                    clientTransaction.getTransport());
+            if (clientTransaction instanceof SIPClientTransactionImpl) {
+                //no point in retransmitting while the listener has the event
+            	//the resend would just fail again
+                ((SIPClientTransactionImpl) clientTransaction).disableRetransmissionTimer();
+            }
+            try {
+                sipDialog.raiseIOException(dialogRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.ConnectionError, clientTransaction.getHost(),
+                        clientTransaction.getPort(),
+                        sipProvider.getListeningPoint(
+                                clientTransaction.getTransport()).getIPAddress(),
+                        sipDialog.firstTransactionPort,
+                        clientTransaction.getTransport());
+            } finally {
+                if (clientTransaction instanceof SIPClientTransactionImpl) {
+                    clientTransaction.setState(TransactionState._TERMINATED);
+                }
+            }
         }
     }
 

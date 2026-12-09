@@ -64,7 +64,8 @@ public class ClientTransactionOutgoingMessageTask implements SIPTask {
         clientTransaction.isMapped = true;
         
         try {
-            clientTransaction.sendMessage(sipRequest);
+        	//no need to terminate on Exception, the catch does it after the event
+        	clientTransaction.sendMessage(sipRequest, false);
             /**
              * Notifying the application layer of the message sent out in the same thread
              */
@@ -80,7 +81,7 @@ public class ClientTransactionOutgoingMessageTask implements SIPTask {
             // throw new SipException(ex.getMessage() == null ? "IO Error sending request" :
             // ex.getMessage(),
             // ex);
-            clientTransaction.raiseIOExceptionEvent(sipRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.ConnectionError);
+            clientTransaction.raiseIOExceptionEventBeforeTermination(sipRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.ConnectionError);
 
         } catch (MessageTooLongException ex) {
             // setState(TransactionState._TERMINATED);
@@ -90,7 +91,7 @@ public class ClientTransactionOutgoingMessageTask implements SIPTask {
             // throw new SipException(ex.getMessage() == null ? "IO Error sending request" :
             // ex.getMessage(),
             // ex);
-            clientTransaction.raiseIOExceptionEvent(sipRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.MessageToLong);
+            clientTransaction.raiseIOExceptionEventBeforeTermination(sipRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.MessageToLong);
 
         }
     }
