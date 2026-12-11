@@ -38,6 +38,7 @@ import javax.sip.header.EventHeader;
 import javax.sip.header.ExpiresHeader;
 import javax.sip.header.RouteHeader;
 import javax.sip.header.TimeStampHeader;
+import javax.sip.message.Message;
 import javax.sip.message.Request;
 
 import gov.nist.core.CommonLogger;
@@ -45,6 +46,7 @@ import gov.nist.core.InternalErrorHandler;
 import gov.nist.core.LogWriter;
 import gov.nist.core.NameValueList;
 import gov.nist.core.StackLogger;
+import gov.nist.javax.sip.IOExceptionEventExt;
 import gov.nist.javax.sip.ReleaseReferencesStrategy;
 import gov.nist.javax.sip.SIPConstants;
 import gov.nist.javax.sip.SipProviderImpl;
@@ -234,6 +236,9 @@ public class SIPClientTransactionImpl extends SIPTransactionImpl implements SIPC
 
   protected long expiresTime = -1;
 
+  //Deferred termination on IOException(TPS-514 fix) flag
+  private boolean deferTerminationOnIOException = false;
+  
   protected SIPClientTransactionImpl() {
     this.sipDialogs = new CopyOnWriteArraySet<String>();
   }
@@ -445,7 +450,11 @@ public class SIPClientTransactionImpl extends SIPTransactionImpl implements SIPC
 
       } catch (IOException e) {
 
-        this.setState(TransactionState._TERMINATED);
+        // unless explicitly told, transaction will terminate here
+    	// error ACK still terminates here always
+        if (!deferTerminationOnIOException || transactionRequest.getMethod().equals(Request.ACK)) {
+          this.setState(TransactionState._TERMINATED);
+        }
         throw e;
 
       }
@@ -1111,13 +1120,37 @@ public class SIPClientTransactionImpl extends SIPTransactionImpl implements SIPC
 
       }
     } catch (IOException e) {
-      this.raiseIOExceptionEvent(lastRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.ConnectionError);
+      this.raiseIOExceptionEventBeforeTermination(lastRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.ConnectionError);
       raiseErrorEvent(SIPTransactionErrorEvent.TRANSPORT_ERROR);
     } catch (MessageTooLongException e) {
-        this.raiseIOExceptionEvent(lastRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.MessageToLong);
+        this.raiseIOExceptionEventBeforeTermination(lastRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.MessageToLong);
         raiseErrorEvent(SIPTransactionErrorEvent.MESSAGE_LENGTH_ERROR);
       }
 
+  }
+
+  /*
+   * Use this one before sendMessage when the caller raises IOExceptionEvent themselves
+   * and terminates after it
+   */
+  public void setDeferTerminationOnIOException(boolean deferTerminationOnIOException) {
+    this.deferTerminationOnIOException = deferTerminationOnIOException;
+  }
+
+  /*
+   * Listener gets IOExceptionEvent while the transaction is still alive,
+   * TransactionTerminatedEvent comes after
+   */
+  void raiseIOExceptionEventBeforeTermination(Message message, IOExceptionEventExt.Reason reason) {
+    //No point in retransmitting while the listener has the event, the resend would just fail again
+    disableRetransmissionTimer();
+    IOExceptionEventExt exceptionEvent = new IOExceptionEventExt(message, this, reason, getHost(), getPort(),
+        getPeerAddress(), getPeerPort(), getTransport());
+    try {
+      getSipProvider().handleEvent(exceptionEvent, this);
+    } finally {
+      setState(TransactionState._TERMINATED);
+    }
   }
 
   /**
