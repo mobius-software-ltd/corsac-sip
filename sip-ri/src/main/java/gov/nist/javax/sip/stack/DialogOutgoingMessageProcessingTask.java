@@ -24,6 +24,7 @@ import java.text.ParseException;
 import javax.sip.DialogState;
 import javax.sip.InvalidArgumentException;
 import javax.sip.SipException;
+import javax.sip.TransactionState;
 import javax.sip.address.Hop;
 import javax.sip.message.Request;
 
@@ -229,6 +230,8 @@ public class DialogOutgoingMessageProcessingTask implements SIPTask {
                 logger.logFatalError(ex.getMessage());
             }
 
+            //no need to terminate on Exception, the catch does it after the event
+            ((SIPClientTransactionImpl) clientTransaction).setDeferTerminationOnIOException(true);
             ((SIPClientTransaction) clientTransaction)
                     .sendMessage(dialogRequest);
             /*
@@ -265,12 +268,19 @@ public class DialogOutgoingMessageProcessingTask implements SIPTask {
         	IOExceptionEventExt ioError = new IOExceptionEventExt(dialogRequest, this, gov.nist.javax.sip.IOExceptionEventExt.Reason.MessageToLong, clientTransaction.getHost(), clientTransaction.getPort(), sipProvider.getListeningPoint(clientTransaction.getTransport()).getIPAddress(), sipDialog.firstTransactionPort, clientTransaction.getTransport());
 	        sipProvider.handleEvent(ioError, null);
         } catch (IOException e) {
-            sipDialog.raiseIOException(dialogRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.ConnectionError, clientTransaction.getHost(),
-                    clientTransaction.getPort(),
-                    sipProvider.getListeningPoint(
-                            clientTransaction.getTransport()).getIPAddress(),
-                    sipDialog.firstTransactionPort,
-                    clientTransaction.getTransport());
+            //no point in retransmitting while the listener has the event
+            //the resend would just fail again
+            clientTransaction.disableRetransmissionTimer();
+            try {
+                sipDialog.raiseIOException(dialogRequest, gov.nist.javax.sip.IOExceptionEventExt.Reason.ConnectionError, clientTransaction.getHost(),
+                        clientTransaction.getPort(),
+                        sipProvider.getListeningPoint(
+                                clientTransaction.getTransport()).getIPAddress(),
+                        sipDialog.firstTransactionPort,
+                        clientTransaction.getTransport());
+            } finally {
+                clientTransaction.setState(TransactionState._TERMINATED);
+            }
         }
     }
 
